@@ -4,9 +4,9 @@
 
 OptiAgent is a hands-on project in applied LLM engineering. It follows one task from a plain Python correctness checker through tool use, model training, evaluation and offline deployment. The first task is assigning jobs to GPUs in a simulated cluster for one time slot.
 
-**Status · Design and roadmap.** This repository currently contains the project specification. The implementation, experiments and measurements below are planned. No model results are claimed.
+**Status · Course and design.** This repository currently contains the project specification and a step-by-step course for building it. The implementation, experiments and measurements below are planned. No model results are claimed.
 
-[Detailed build plan and study resources](ROADMAP.md) · [First coding session](ROADMAP.md#21-represent-one-problem) · [Experiment checklist](ROADMAP.md#experiment-checklist)
+[Course](ROADMAP.md) · [First step](ROADMAP.md#11-represent-a-problem--core) · [Progress](PROGRESS.md) · [Guide for the AI teacher](AGENTS.md)
 
 ## The engineering goal
 
@@ -52,22 +52,20 @@ flowchart TD
 
 The agent interprets the request. The solver optimizes the rules it receives. An independent checker evaluates the submission against the original problem. The agent never gets the answer key during an episode.
 
-The first version uses typed tool calls. A later experiment gives the model a sandbox for generated Python. Both interfaces solve the same tasks, so the extra flexibility can be judged against its cost and failure modes.
+The first version uses typed tool calls. An optional extension gives the model a sandbox for generated Python, so the extra flexibility can be judged against its cost and failure modes.
 
 ## Build sequence
 
-| Stage | Mini-project | Evidence of competence |
-|---|---|---|
-| 1 | Transformer fundamentals, completed separately through CS336 | Trace a token from input to loss and explain the training loop |
-| 2 | GPU assignment environment | Tested generator, independent checker and a benchmark that catches lucky answers |
-| 3 | Tool-using agent | Replayable episodes and a comparison of prompting strategies |
-| 4 | Supervised fine-tuning with LoRA | Reloadable adapter, verified loss masks and a fair comparison with prompting |
-| 5 | Learning from failures | Controlled comparison of random and targeted training data |
-| 6A | Sandboxed execution | Isolated workers, recovery tests and a comparison with structured tools |
-| 6B | Reinforcement learning with verifiable rewards | Tested policy loss, rollout diagnostics and reward analysis |
-| 7 | Private inference and deployment | Offline demo, performance measurements, rollback and a model upgrade exercise |
+| Assignment | Evidence of competence |
+|---|---|
+| 1. Environment and grader | Two independent solvers that agree, and a benchmark that catches lucky answers |
+| 2. Agent and baseline | Replayable episodes, and a measured decision on whether to train |
+| 3. Supervised fine-tuning with LoRA | Verified loss masks and a fair comparison with prompting |
+| 4. Deployment | Latency measurements, one optimization and a tested rollback |
+| 5. Reinforcement learning | A tested policy loss and a comparison of two rewards |
+| 6. Scale up and publish | The same recipe on a 7–8B model, and a reproducible results page |
 
-**First release target:** finish stages 2–4. A reviewer should be able to reproduce one failure, inspect the model's tool calls, see how the grader reached its verdict and compare the original and fine-tuned checkpoints. Stage 5 adds a controlled data experiment. The two stage 6 extensions can be pursued independently. Deployment can start as soon as a checkpoint is ready.
+**First release:** assignments 1–4. Targeted training data, sandboxed code execution and multi-turn RL are optional extensions.
 
 ## What this portfolio should demonstrate
 
@@ -86,4 +84,4 @@ The project also separates cluster allocation from inference serving. OptiAgent 
 
 ## Where to start
 
-Open the [stage-by-stage roadmap](ROADMAP.md). The first exercise is to encode a four-job problem, distinguish malformed inputs from infeasible requests and test the representation. A GPU is unnecessary until the model baseline.
+Open the repository with an AI assistant and say: "Read AGENTS.md and teach me the next step." The assistant explains, points to reading and reviews. The learner writes the core code. The first step needs no GPU.

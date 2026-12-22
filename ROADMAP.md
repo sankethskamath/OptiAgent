@@ -1,40 +1,43 @@
-# OptiAgent engineering roadmap
+# OptiAgent course
 
-[Project overview](README.md) · [First release](#first-release) · [Experiment checklist](#experiment-checklist)
+Six assignments, from an empty repo to a trained and deployed model. You write the code. An AI teacher guides you, following [AGENTS.md](AGENTS.md). [PROGRESS.md](PROGRESS.md) tracks where you are.
 
-This is a build plan. Check off a task when someone else can inspect the evidence. Each stage ends with a question worth being able to answer in an engineering interview. Keep the answer grounded in a test, trace or measurement from this repository.
+**To start or resume a session, tell the AI:** "Read AGENTS.md and teach me the next step."
 
-## Working method
-
-1. Write down a concrete failure you want to catch.
-2. Build the smallest implementation that exposes it. Work through the central calculation by hand.
-3. Compare it with a trusted implementation or an independent check.
-4. Save one successful example and one informative failure.
-5. Write a short decision note explaining what changed, what it cost and what remains uncertain.
-
-Work in one repository. Add a module when it has a caller and a test. Keep large checkpoints and raw traces outside Git. Commit small examples, configurations, dataset manifests and summaries that make a run reproducible.
-
-## 1. Foundations
-
-Completed separately through CS336 Assignment 1. Reuse the understanding of attention, tokenization, optimization and gradient accumulation. When training starts, trace one example through the chat template, label mask, logits, loss and parameter update. That exercise connects the earlier transformer implementation to this project.
-
-## 2. Build the evaluation environment
-
-**Goal:** turn a natural-language business rule into something a program can verify. Finish this stage on CPU.
-
-### 2.1 Represent one problem
-
-Start in `src/optiagent/problem.py` with an `AssignmentProblem` dataclass. Represent the inputs independently of any solver. Keep the eventual assignment in a separate result object.
-
-| Input | Suggested representation | Meaning |
+| # | Assignment | You finish with |
 |---|---|---|
-| `costs` | Integer array, jobs × GPUs | Cost of placing each job on each GPU |
-| `gpu_to_rack` | Integer vector, one entry per GPU | Zero-based rack ID |
-| `rack_capacities` | Integer vector, one entry per rack | Number of simultaneous jobs allowed |
-| `eligibility` | Boolean array matching costs | Which placements are permitted |
-| `separation_pairs` | List of job index pairs | Jobs that must occupy different racks |
+| 1 | [Environment and grader](#1-environment-and-grader) | A tested problem generator, solver and grader |
+| 2 | [Agent and baseline](#2-agent-and-baseline) | A working agent and a decision on whether training is worth it |
+| 3 | [Supervised fine-tuning](#3-supervised-fine-tuning) | A trained adapter compared fairly with prompting |
+| 4 | [Deployment](#4-deployment) | A served model with measured latency and a tested rollback |
+| 5 | [Reinforcement learning](#5-reinforcement-learning) | A GRPO run comparing two rewards |
+| 6 | [Scale up and publish](#6-scale-up-and-publish) | A larger model and a finished portfolio page |
 
-Use this first fixture throughout development.
+[Optional extensions](#optional-extensions) come after assignment 6. Assignments 1–4 already make a complete project.
+
+**How to use each step.** Read the resource, build to the spec, then meet the **Done when** line. Steps marked **Core** are yours to write without generated code. Signatures are suggestions, so change them if you can say why.
+
+**Before you start:** CS336 Assignment 1, or equivalent knowledge of transformers and training loops.
+
+---
+
+## 1. Environment and grader
+
+**Big picture.** You need a program that can say whether an answer is right before you can improve a model. You'll solve each problem two independent ways, so a bug in one shows up as a disagreement. No GPU needed.
+
+### 1.1 Represent a problem · Core
+
+**Build** `AssignmentProblem` in `src/optiagent/problem.py`.
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `costs` | jobs × GPUs, integers | Cost of each placement |
+| `gpu_to_rack` | one per GPU | Rack ID, starting at 0 |
+| `rack_capacities` | one per rack | Most jobs allowed at once |
+| `eligibility` | jobs × GPUs, booleans | Which placements are allowed |
+| `separation_pairs` | list of job pairs | Jobs that must be in different racks |
+
+Each job gets exactly one GPU, and each GPU holds at most one job. Use this fixture throughout:
 
 | Job | G0 | G1 | G2 | G3 | G4 | G5 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,180 +46,234 @@ Use this first fixture throughout development.
 | C | 8 | 6 | 5 | 3 | 7 | 2 |
 | D | 7 | 4 | 8 | 6 | 2 | 5 |
 
-G0–G2 are in East, with capacity two. G3–G5 are in West, with capacity three. A cannot use G2. C and D need different racks. Each job gets exactly one GPU and each GPU hosts at most one job.
+G0–G2 are in East (capacity 2) and G3–G5 in West (capacity 3). A can't use G2. C and D need different racks.
 
-- [ ] Derive job, GPU and rack counts from the arrays. Verify that the fixture returns 4, 6 and 2.
-- [ ] Express the fixture in a test. Change its size to catch hardcoded dimensions.
-- [ ] Calculate the cost and check the legality of A→G0, B→G4, C→G5, D→G1 by hand. Use the next two mini-projects to determine whether it is optimal.
+**Done when** a test builds the fixture and derives 4 jobs, 6 GPUs and 2 racks from the arrays. Also find, by hand, the cost of A→G0, B→G4, C→G5, D→G1 and whether it's legal.
 
-### 2.2 Validate the input contract
+### 1.2 Validate inputs · Core
 
-- [ ] Check dimensions before indexing shapes. Require the entire GPU mapping shape to equal `(num_gpus,)`. A matrix with six rows is still invalid.
-- [ ] Check dtypes, bounds, nonnegative capacities, pair length and distinct job IDs. Include expected and received values in errors.
-- [ ] Reject an unknown rack ID. Accept five jobs competing for three GPUs as a well-formed instance. The solver should report it as infeasible.
-- [ ] Parameterize the tests with [pytest](https://docs.pytest.org/en/stable/how-to/parametrize.html). Include an empty pair list, a zero-capacity rack and a job with no eligible GPU.
+**Read** [pytest parametrization](https://docs.pytest.org/en/stable/how-to/parametrize.html).
+**Build** `validate(problem)`, which raises a clear error for bad shapes, types, rack IDs, capacities or job pairs.
+**Watch for** malformed versus impossible. Five jobs on three GPUs is a valid problem with no solution.
+**Done when** each kind of bad input has a test, and the impossible case passes validation.
 
-### 2.3 Write an exhaustive reference in plain Python
+### 1.3 Solve by brute force · Core
 
-- [ ] Use [permutations](https://docs.python.org/3/library/itertools.html#itertools.permutations) to assign distinct GPUs to jobs. A tuple's position identifies the job and its value identifies the GPU.
-- [ ] Check eligibility, rack counts and separation by hand in code. Return the first violated rule for debugging.
-- [ ] Keep all minimum-cost assignments on tiny cases. Handle an empty feasible set explicitly. Test ties and the [two-job counterexample](README.md#a-failure-worth-catching).
+**Read** [itertools.permutations](https://docs.python.org/3/library/itertools.html#itertools.permutations).
+**Build**
+- `first_violation(problem, assignment) -> str | None`
+- `brute_force(problem) -> (best_cost, all_best_assignments)`
 
-### 2.4 Implement a second solver with OR-Tools
+**Done when** it handles ties and impossible problems, and matches the [two-job example](README.md#a-failure-worth-catching) before and after the price change.
 
-Let x[i,j] be 1 when job i uses GPU j. Minimize the sum of cost times x. Each row sums to one, each column sums to at most one, and x cannot exceed eligibility. Sum assignments over each rack to enforce its cap. For each separated pair and each rack, the two jobs together can occupy at most one GPU in that rack.
+### 1.4 Solve with OR-Tools · Core
 
-- [ ] Implement these constraints independently in CP-SAT. Do not call the exhaustive checker to build them.
-- [ ] Distinguish proven optimal, feasible but unproven, infeasible, unknown and invalid model. A timeout alone proves neither infeasibility nor optimality.
-- [ ] Compare the optimum and feasibility against enumeration on 100 seeded small instances. Save any discrepancy as a regression test.
+**Read** [Assignment with Teams](https://developers.google.com/optimization/assignment/assignment_teams), then [CP-SAT statuses](https://developers.google.com/optimization/cp/cp_solver).
+**Build** `solve_cpsat(problem)`, returning status, cost and assignment. Write the constraints on paper first. Don't reuse code from 1.3.
+**Done when** both solvers agree on 100 seeded problems, including impossible ones.
 
-Read [Assignment with Teams](https://developers.google.com/optimization/assignment/assignment_teams) followed by [CP-SAT solver statuses](https://developers.google.com/optimization/cp/cp_solver).
+### 1.5 Generate problems and requests · Core
 
-### 2.5 Generate problems and prompts
+**Build**
+- `generate(seed, ...) -> AssignmentProblem`
+- `render(problem, seed) -> str`, the request the model will see
 
-- [ ] Sample a structured instance first. For solvable examples, start with a witness assignment and generate constraints that allow it. Keep independently constructed impossible cases for testing.
-- [ ] Render the cost table, rack map and rules into a request. Keep the witness, structured rule labels and optimum private. Randomize ordering so the answer cannot be inferred from a fixed slot.
-- [ ] Check whether each restriction removes any assignments. Track redundant constraints separately. Manually review 20 prompts against their structured source.
+Write varied, realistic requests with indirect phrasing, irrelevant details and rules mentioned out of order. Check that each version still means the same thing.
+**Watch for** leaks. The model must never see the answer or the structured rules, and position shouldn't give anything away.
+**Done when** you've checked 20 requests by hand and know how often each rule actually changes the set of legal assignments.
 
-### 2.6 Verify outputs
+### 1.6 Grade answers · Core
 
-- [ ] Recompute the final cost from the submitted assignment. Reject reused GPUs, missing jobs and unauthorized placements regardless of the cost reported by the model.
-- [ ] Compare the candidate and reference feasible sets over the same distinct assignments. Save one assignment accepted only by the candidate or only by the reference. This gives a concrete explanation of a missing or invented restriction.
-- [ ] Deliberately remove a rule, tighten a cap and swap two IDs. Verify the grader detects every change that alters the feasible set. Equivalent formulations deserve credit.
-- [ ] Keep the base assignment rules and objective fixed in the tool. Feasible-set equality alone cannot verify a freely generated objective or prove correctness on other instances.
+**Read** [Hamel Husain on evals](https://hamel.dev/blog/posts/evals/).
+**Build** `grade(problem, proposed_rules, assignment)` with two scores:
+- **Solution:** is the plan legal and the cheapest possible?
+- **Formulation:** do the proposed rules allow exactly the same assignments as the real ones? If not, return one assignment that shows the difference.
 
-### 2.7 Freeze the benchmark
+**Done when** the grader catches a removed rule, a tightened capacity and swapped IDs whenever they change the legal assignments, and gives credit to equivalent rules.
 
-| Split | Intended use |
+### 1.7 Freeze the benchmark
+
+**Build** splits by underlying problem, with saved seeds and no duplicates:
+
+| Split | Cases | Contents |
+|---|---:|---|
+| Training | as needed | One or two rule types |
+| Development | 200 | For prompts, debugging and choosing checkpoints |
+| Test A | 500 | Familiar rule combinations |
+| Test B | 500 | New wording |
+| Test C | 500 | All three rule types together |
+
+**Why 500?** At around 80% accuracy, 50 cases leave about ±11 points of uncertainty. 500 leave about ±3.5.
+**Done when** one command rebuilds the same benchmark. Set up CI here so tests run on every push. Don't look at test scores until assignment 3.
+
+> **Explain without notes:** How could both solvers agree and still be wrong?
+
+---
+
+## 2. Agent and baseline
+
+**Big picture.** The model reads a request, proposes rules, calls the solver and submits a plan. Then you find out how good it is before any training.
+
+### 2.1 Run the model
+
+**Read** the [Qwen3-1.7B model card](https://huggingface.co/Qwen/Qwen3-1.7B).
+**Build** a script that renders a chat template, prints the token IDs, generates, and decodes only the new tokens.
+**Done when** you can point to every special token and say what it does.
+
+### 2.2 Tools and agent loop · Core
+
+**Read** [Transformers tool use](https://huggingface.co/docs/transformers/chat_extras).
+**Build**
+- `solve(rules)`, returning a plan ID, status, cost and assignment
+- `submit(plan_id)`, ending the episode
+- `run_episode(model, task) -> Trace`, allowing two solves and one submission
+
+**Watch for** malformed calls, old plan IDs, missing submissions, and anything left over from the last episode. Never run model output as code.
+**Done when** each of those has a test and a saved trace can be replayed.
+
+### 2.3 Measure the baselines
+
+**Build** a comparison on the 200 development cases: direct prediction, few-shot, and few-shot with one revision. Record accuracy, invalid calls, tokens and latency. Log runs in a tracker such as Weights & Biases.
+**Done when** one command reproduces the table, and you've sorted the failures into bad format, missed rule, invented rule and bad revision.
+
+### 2.4 Checkpoint: is training worth it?
+
+Look at the best few-shot formulation score.
+
+| Score | Do this |
 |---|---|
-| Training | Single rule families and pairs, with a separate pool for mining failures |
-| Development | Prompt selection, debugging and checkpoint selection |
-| Test A, 50 cases | Familiar rule combinations on new instances |
-| Test B, 50 cases | Familiar combinations expressed with withheld wording |
-| Test C, 50 cases | All three rule families together, using familiar wording |
+| Below about 20% | Simplify the requests, or try a larger model |
+| About 20–70% | Go to assignment 3 |
+| Above about 70% | Add rule types or harder requests, then rebuild the benchmark |
 
-- [ ] Assign the underlying instances to splits before paraphrasing. Deduplicate by structured content. Keep seeds, template versions and split hashes.
-- [ ] Match problem sizes across slices. Record feasible-set sizes and constraint activity so changes in difficulty are visible. Treat 50 cases per slice as a pilot.
-- [ ] Keep the final test sealed until comparisons are fixed. If a result inspires a new hypothesis, generate a fresh evaluation for that follow-up.
+The cutoffs are rules of thumb. If most failures are formatting, fix the interface first.
+**Done when** you've written a short note with your decision and the evidence.
 
-**Evidence:** tests, a reproducible manifest and a case where cost alone would have misled the evaluator. **Interview question:** How do you know both solvers did not inherit the same mistake?
+> **Explain without notes:** When would a better prompt or parser beat a training run?
 
-Read [Hamel Husain on evaluations](https://hamel.dev/blog/posts/evals/) for the testing workflow and [NL4Opt](https://arxiv.org/abs/2303.08233) for a related formulation task.
+---
 
-## 3. Build the tool-using agent
+## 3. Supervised fine-tuning
 
-**Goal:** understand what happens between model generation and a change in environment state.
+**Big picture.** Show the model verified examples of good behavior, and train a small set of added weights to imitate them.
 
-- [ ] **3.1 Inference.** Start with [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) as a candidate small checkpoint. Render one chat template, inspect token IDs, disable extended thinking for the first timing run and decode only the generated suffix.
-- [ ] **3.2 Tools.** Define a restricted rule schema. Implement `solve(rules)` returning a plan ID, status, cost and assignment. Implement `submit(plan_id)` for the current episode. Validate arguments and bind each ID to its exact rules. Never execute text as Python here.
-- [ ] **3.3 Agent loop.** Allow two solver attempts and one submission. Log prompts, responses, tool observations, timings and token counts. Reset all state after each episode. Test stale IDs, malformed calls, timeouts and missing submissions.
-- [ ] **3.4 Baselines.** On 30 development cases compare direct rule prediction with one automatic solve, few-shot prompting and a tool loop with one opportunity to revise. Keep the task information and total generation cap fixed. Record extra prompt tokens separately.
-- [ ] **3.5 Error analysis.** Inspect each miss. Separate invalid format, missed rule, invented rule, faulty revision and infrastructure error. Count both successful repairs and correct answers broken by a revision.
+### 3.1 Make demonstrations
 
-**Evidence:** a replayable trace and a table showing whether another tool call was worth the cost. **Interview question:** If most failures come from schema parsing, what should change before training?
+**Build** about 500 training examples using real solver responses, including some that recover from an error.
+**Done when** every example replays correctly and uses only information the agent would have had.
 
-Read [Transformers tool use](https://huggingface.co/docs/transformers/chat_extras) and skim the evaluation design in [τ-bench](https://arxiv.org/abs/2406.12045).
+### 3.2 Mask the loss · Core
 
-## 4. Specialize a model with supervised fine-tuning
+**Build** `build_labels(...)`, so only the assistant's own tokens count toward the loss.
+**Done when** you've printed the trained-on tokens for one example and confirmed that requests, solver output and padding are excluded and the final submission isn't cut off.
 
-**Goal:** get from a versioned dataset to a reloadable model and explain exactly which parameters and tokens affected training.
+### 3.3 Write LoRA by hand · Core
 
-- [ ] **4.1 Demonstrations.** Generate 500 training examples using the structured source and actual solver responses. Include direct successes and recoverable errors. Replay every example and discard invalid traces. A correction can use only information available to the agent.
-- [ ] **4.2 Loss masking.** Print the decoded tokens contributing to the loss for one example. Supervise assistant calls and submissions. Exclude padding, instructions, user messages and solver observations. Check truncation does not remove the final submission.
-- [ ] **4.3 LoRA by hand.** Add a low-rank update to one frozen linear layer. Verify the initial output matches the original, only adapter parameters train and a merged update reproduces the unmerged output within tolerance.
-- [ ] **4.4 First run.** Overfit 16 examples as a wiring test. Restart from the original checkpoint. Try one epoch with rank 16 using PEFT and TRL. Log effective batch size, learning rate, loss, gradient norms, training tokens, peak memory and elapsed time.
-- [ ] **4.5 Reload and evaluate.** Load the saved adapter in a fresh process. Compare against the strongest prompting baseline using the same tool and decoding limits. Check whether better formatting accounts for most of the improvement.
+**Read** [LoRA, section 4](https://arxiv.org/abs/2106.09685) and the [PEFT guide](https://huggingface.co/docs/peft/main/en/conceptual_guides/lora).
+**Build** `LoRALinear`, wrapping a frozen linear layer.
+**Done when** tests show the output starts unchanged, only the adapter trains, and the merged and unmerged versions match.
 
-Read [PEFT concepts](https://huggingface.co/docs/peft/main/en/conceptual_guides/lora), [LoRA §4](https://arxiv.org/abs/2106.09685) and [TRL SFTTrainer](https://huggingface.co/docs/trl/sft_trainer). Consult [LoRA Without Regret](https://thinkingmachines.ai/blog/lora/) before tuning. Use [QLoRA](https://arxiv.org/abs/2305.14314) if memory becomes a constraint.
+### 3.4 Train
 
-### First release
+**Read** [TRL SFTTrainer](https://huggingface.co/docs/trl/sft_trainer), then skim [LoRA Without Regret](https://thinkingmachines.ai/blog/lora/).
+**Build** a TRL and PEFT training script. First overfit 16 examples to prove the wiring works. Then restart from the base model and train for one epoch at rank 16.
+**Done when** you have loss, gradient norm, memory and time logged for a full run.
 
-A reviewer should be able to reproduce the small CPU fixture, replay one failure and inspect a benchmark comparison without training a model. Publish the setup commands once tested, a pinned environment, a small trace, the evaluation configuration and an adapter training recipe. State which results require a GPU. Use development scores if the stage 5 comparison is still open.
+### 3.5 Evaluate
 
-**Interview question:** Training loss fell and tool syntax improved, but fewer plans satisfy every rule. Which examples and metrics would you inspect first?
+**Build** a comparison of the reloaded adapter against your best prompt, with the same tools and limits. Tune on development cases, then run the test sets once.
+**Done when** you have a results table with uncertainty, and you know how much of the gain is just better formatting.
 
-## 5. Turn failures into a data experiment
+> **Explain without notes:** Training loss fell and formatting improved, but fewer plans are correct. What do you check first?
 
-**Goal:** decide how to spend the next fixed training budget.
+---
 
-- [ ] **5.1 Collect failures.** Run the stage 4 checkpoint on a separate training pool. Measure the failure rate within each category, accounting for how often the category appears. Inspect representative misses before automating selection.
-- [ ] **5.2 Construct two datasets.** Arm A draws random fresh demonstrations. Arm B draws fresh demonstrations emphasizing weak categories. Hold the teacher, verification rules, starting checkpoint and optimizer settings fixed. Match total training tokens and updates as closely as possible and report deviations.
-- [ ] **5.3 Compare checkpoints.** Freeze the choices. Score both arms and the original checkpoint on the same unseen instances. Count paired wins, losses and ties by slice. Bootstrap over independent problems for an interval on the difference. This measures case variability, not uncertainty across training seeds.
-- [ ] **5.4 Make a decision.** Include one regression, one successful repair if available and the marginal cost of each method. Recommend which checkpoint to keep. If the gain is uncertain, say so. A third arm using verified repairs is optional.
+## 4. Deployment
 
-**Evidence:** a one-page experiment report with a decision that follows from the data. **Interview question:** Did the model learn a rule, memorize a template or simply produce valid JSON more often?
+**Big picture.** Turn a checkpoint into something another engineer could run. Doing this before RL gives you a complete project early.
 
-Read [Iterative SFT](https://labs.baseten.co/articles/iterative-sft) for repair-based training and [STaR](https://arxiv.org/abs/2203.14465) for bootstrapping.
+### 4.1 Serve it
 
-## 6A. Execute generated optimization code
+**Read** [vLLM serving](https://docs.vllm.ai/en/stable/serving/online_serving/).
+**Build** an endpoint and a small command-line demo, with the model, adapter, tokenizer and dependencies pinned.
+**Done when** a fresh setup works from the README alone.
 
-**Goal:** build and evaluate an execution environment for untrusted output. This is a separate extension from RL.
+### 4.2 Measure and improve it
 
-- [ ] **6A.1 Interface.** Require a function that accepts a public problem instance and returns a plan. The private checker stays outside the worker. Keep structured tool calls as the control.
-- [ ] **6A.2 Isolation.** Use a disposable sandbox with an appropriate isolation boundary, no secrets, no network, no host mounts and no access to the container engine. Limit CPU, memory, process count, output and elapsed time. Keep arbitrary execution disabled until isolation is available and tested.
-- [ ] **6A.3 Lifecycle.** Test normal completion, an exception, excessive output, timeout, cleanup and state reset using controlled fixtures. Distinguish runtime failures from mathematical mistakes.
-- [ ] **6A.4 Recovery.** Compare one attempt with one repair using runtime feedback. Evaluate the same submitted program on fresh prices. Report behavioral success on those cases. A handful of program executions cannot establish full formulation equivalence.
+**Read** the Scaling Book on [inference](https://jax-ml.github.io/scaling-book/inference/).
+**Build** a load test reporting median and p95 latency, throughput and memory. Then change one thing, such as batching or quantization.
+**Done when** you have before and after numbers for both speed and accuracy.
 
-**Evidence:** isolation assumptions, lifecycle tests and a trace of an agent recovering from a solver error. **Interview question:** Which state could leak across episodes, and how would you detect it?
+### 4.3 Roll it back
 
-Read [gVisor](https://gvisor.dev/docs/), [resource controls](https://docs.docker.com/engine/containers/resource_constraints/) and [network isolation](https://docs.docker.com/engine/network/drivers/none/). Resource limits alone do not establish a secure execution boundary.
+**Build** a regression check that blocks a bad model and restores the previous model and prompt.
+**Done when** you've broken it on purpose and watched it recover.
 
-## 6B. Train with verifiable rewards
+> **Explain without notes:** Could a faster model with more invalid plans cost more per correct answer?
 
-**Goal:** connect the mathematics of policy optimization to observable agent behavior. Start with structured outputs so reward errors can be isolated from execution failures.
+---
 
-- [ ] **6B.1 Objective.** Implement a policy-gradient loss and group-relative advantages on toy tensors. Test that increasing a rewarded completion's log probability lowers the loss. Handle equal-reward groups without NaNs. Compare with [CS336 Assignment 5](https://github.com/stanford-cs336/assignment5-alignment).
-- [ ] **6B.2 Rollout pilot.** Sample four completions on each of 32 training problems. Count groups containing both successes and failures. If rewards are almost always identical within groups, investigate difficulty, parsing and reward code before paying for training.
-- [ ] **6B.3 Reward comparison.** First reward a feasible optimal assignment. Then require feasible-set agreement as well. Use the README counterexample to test both rewards. Invalid or missing submissions receive no success credit.
-- [ ] **6B.4 Small GRPO run.** Begin with one prediction and an automatic solve. Compare against further SFT from the same checkpoint. Track reward, independent accuracy, output length, invalid calls, rollout time, training time and total cost. Report any unmatched budgets.
-- [ ] **6B.5 Multi-turn extension.** Introduce one correction opportunity only after the single-turn run works. Check that tool responses are excluded from policy loss. Inspect whether higher reward reflects better reasoning, extra calls or a grading loophole.
+## 5. Reinforcement learning
 
-**Evidence:** loss tests, a rollout audit and a comparison against a simpler alternative. **Interview question:** Why might average reward rise while performance on new rule combinations falls?
+**Big picture.** Instead of copying examples, the model tries several answers and learns from which ones score well. The interesting question is what it learns when the score has a loophole.
 
-Read [RLHF Book](https://rlhfbook.com/) on policy gradients, [DeepSeekMath](https://arxiv.org/abs/2402.03300) on GRPO, [TRL GRPOTrainer](https://huggingface.co/docs/trl/grpo_trainer) for implementation and [Learning to Model Optimization Problems from Solver Outcomes](https://arxiv.org/abs/2604.00442) for a domain example.
+### 5.1 Write the loss · Core
 
-## 7. Serve, measure and upgrade the model
+**Read** the [RLHF Book](https://rlhfbook.com/) on policy gradients and [DeepSeekMath](https://arxiv.org/abs/2402.03300) on GRPO. [CS336 Assignment 5](https://github.com/stanford-cs336/assignment5-alignment) covers the same ground.
+**Build**
+- `group_advantages(rewards)`
+- `policy_loss(logprobs, mask, advantages)`
 
-**Goal:** turn the best justified checkpoint into something another engineer can operate.
+**Done when** tests show that raising a good answer's probability lowers the loss, and a group with identical rewards doesn't produce NaNs.
 
-- [ ] **7.1 Measure.** Separate model loading, prompt processing, token generation, solver time and end-to-end latency. Record workload size, concurrency, hardware, warmup, peak memory and median and p95 latency.
-- [ ] **7.2 Optimize.** Test one change at a time, such as batching or quantization. Compare throughput and verified quality on the same requests. Divide total run cost, including failed attempts, by successful submissions. Report zero successes explicitly.
-- [ ] **7.3 Package.** Pin model, adapter, tokenizer, chat template, dependencies and solver. Provide a local CLI first. Add a serving endpoint if concurrency matters. Run a fresh startup with external networking disabled and replay a small fixture suite.
-- [ ] **7.4 Roll back.** Load the previous known-good model when a candidate fails a regression check. Demonstrate that both model and prompt versions are restored.
-- [ ] **7.5 Upgrade.** Swap the base checkpoint, rerun the benchmark and regenerate the tokenized data for its template. Reuse the task generator and verified demonstrations. Check adapter compatibility before reuse. Record what broke and what transferred.
+### 5.2 Test the rewards first
 
-**Evidence:** a short demo, measurements before and after one optimization, and a tested rollback procedure. **Interview question:** Would a faster checkpoint with more invalid plans actually be cheaper per completed task?
+**Build** four samples for each of 32 training problems, scored with both rewards:
+- **Outcome only:** the plan is legal and cheapest
+- **Outcome plus rules:** the proposed rules must also match
 
-Read [Scaling Book, rooflines](https://jax-ml.github.io/scaling-book/roofline/), [inference](https://jax-ml.github.io/scaling-book/inference/), [Transformers offline mode](https://huggingface.co/docs/transformers/installation#offline-mode) and [vLLM serving](https://docs.vllm.ai/en/stable/serving/online_serving/).
+**Watch for** groups where every answer gets the same reward. The model learns nothing from those.
+**Done when** you know how often groups are mixed, and how often the two rewards disagree.
+
+### 5.3 Train and compare
+
+**Read** [TRL GRPOTrainer](https://huggingface.co/docs/trl/grpo_trainer).
+**Build** one small single-turn run per reward, plus extra SFT from the same checkpoint for comparison. Generate a fresh test set for this.
+**Done when** you can show how each run changed solution and formulation accuracy, and what each one cost.
+
+> **Explain without notes:** Why might reward go up while performance on new rule combinations goes down?
+
+---
+
+## 6. Scale up and publish
+
+### 6.1 Train a larger model
+
+**Build** your best recipe on a 7–8B model. Estimate memory and cost before renting anything. [QLoRA](https://arxiv.org/abs/2305.14314) can help if memory is tight.
+**Done when** you have the same results table and a note on what broke or changed.
+
+### 6.2 Publish
+
+**Build** a README that opens with results, a short demo and one interesting failure, plus commands that reproduce them.
+**Done when** you can give a five-minute walkthrough: the request, the wrong answer that looks right, how the grader catches it, what training changed, and what still fails.
+
+---
+
+## Optional extensions
+
+- **Learn from failures.** Compare random new training data with data aimed at the model's weak spots, using the same budget. Read [Iterative SFT](https://labs.baseten.co/articles/iterative-sft).
+- **Run generated code safely.** Let the model write Python in an isolated sandbox with no network, secrets or access to the grader. Read the [gVisor docs](https://gvisor.dev/docs/).
+- **Multi-turn RL.** Give the model one chance to correct itself during training, and exclude tool output from the loss.
+- **Realistic scheduling.** Add job arrivals, deadlines or multi-GPU jobs, one at a time. [Gavel](https://github.com/stanford-futuredata/gavel) is a good reference.
 
 ## Experiment checklist
 
-For each report, record the following before interpreting results.
+Record these for every run:
 
-- **Decision.** What would change if the experiment succeeded? Which simpler baseline needs to be beaten?
-- **Reproduction.** Git commit, exact command, package lock, model revision, adapter, prompt, tool schema, generator version, split hashes and random seeds.
-- **Budget.** Hardware, precision, batch size, maximum tokens, calls per episode, wall time, accelerator hours and any paid external calls.
-- **Results.** Counts as well as rates. Use all scheduled cases as the denominator for headline success rates. Break out invalid calls, missing submissions, timeouts and infrastructure failures. Identify reruns explicitly.
-- **Limitations.** Distinguish synthetic tasks from production workloads, changes in wording from new combinations, and one training seed from a replicated result.
+- **Question:** what would you do differently depending on the result?
+- **Reproduction:** commit, command, model version, config, data version and seed
+- **Budget:** hardware, GPU-hours and cost
+- **Results:** counts as well as percentages, with failed and invalid runs included
+- **Limits:** what the result doesn't show, such as only one training seed
 
-| Run | Cases | Optimal plans | Equivalent rules | Invalid episodes | p95 latency | GPU-hours |
-|---|---:|---:|---:|---:|---:|---:|
-| Base | — | — | — | — | — | — |
-| Few-shot | — | — | — | — | — | — |
-| LoRA | — | — | — | — | — | — |
-| Additional random SFT | — | — | — | — | — | — |
-| Additional targeted SFT | — | — | — | — | — | — |
-
-Repeat the table per test slice. Dashes indicate unmeasured values. Report rule equivalence only for interfaces where the complete proposed constraints are available.
-
-### Compute plan
-
-Target a ceiling of **10 single-A100 hours for stages 2–5** as a planning exercise. This is unmeasured. Allocate 1 hour to profiling, 2 to baselines, 2 to initial training, 3 across both data arms and 2 to final evaluation. Time 20 episodes and 20 steady-state optimizer steps before committing to a run. If the projection exceeds the cap, scale down both arms equally or stop after the first release. Budget RL separately after measuring rollout speed.
-
-### Optional systems extensions
-
-Move beyond one-slot placement only after the core measurements work. Add heterogeneous runtimes, multi-GPU jobs, topology penalties and deadlines one at a time. Compare against simple scheduling heuristics and track completion time, utilization and missed deadlines. [Gavel](https://github.com/stanford-futuredata/gavel) and [Alibaba cluster traces](https://github.com/alibaba/clusterdata) are starting points for realistic workload design. Trace replay is a separate experiment from evaluating natural-language interpretation.
-
-## Final portfolio walkthrough
-
-Aim for a five-minute demonstration. Start with the request and the deceptive low-cost answer. Replay the exact tool calls. Show the witness assignment that reveals a missing rule. Compare a prompt change with a trained adapter. Finish with a deployment decision supported by quality, latency and cost. Include a case where the system still fails and explain the next test you would run.
+**Compute.** Assignment 1 needs no GPU. Start with a ceiling of 10 A100-hours for assignments 2–4. That's a guess, so time 20 episodes and 20 training steps before committing. Budget assignments 5 and 6 separately.
