@@ -5,7 +5,18 @@ import numpy as np
 import pytest
 
 from optiagent.generator import generate
-from optiagent.request import CAPACITY, ELIGIBILITY, SEPARATION, JOBS, RACKS, describe_rules, render
+from optiagent.request import (
+    CAPACITY,
+    ELIGIBILITY,
+    JOBS,
+    RACKS,
+    SEPARATION,
+    UNSEEN_CAPACITY,
+    UNSEEN_ELIGIBILITY,
+    UNSEEN_SEPARATION,
+    describe_rules,
+    render,
+)
 
 ALL_RULES = ("capacity", "eligibility", "separation")
 EVERY_COMBINATION = [set(c) for n in range(4) for c in combinations(ALL_RULES, n)]
@@ -16,13 +27,18 @@ def pattern(template):
     return re.compile(text)
 
 
-def read_back(sentences):
+def read_back(sentences, unseen=False):
     """Recover the rules from the English alone."""
+    phrasings = [
+        ("limit", UNSEEN_CAPACITY if unseen else CAPACITY),
+        ("blocked", UNSEEN_ELIGIBILITY if unseen else ELIGIBILITY),
+        ("pair", UNSEEN_SEPARATION if unseen else SEPARATION),
+    ]
     limits, blocked, pairs = {}, set(), set()
     for sentence in sentences:
         found = [
             (kind, match["a"], match["b"])
-            for kind, templates in [("limit", CAPACITY), ("blocked", ELIGIBILITY), ("pair", SEPARATION)]
+            for kind, templates in phrasings
             for template in templates
             if (match := pattern(template).fullmatch(sentence))
         ]
@@ -37,12 +53,13 @@ def read_back(sentences):
     return limits, blocked, pairs
 
 
+@pytest.mark.parametrize("unseen", [False, True], ids=["normal", "unseen"])
 @pytest.mark.parametrize("rules", EVERY_COMBINATION, ids=lambda r: "+".join(sorted(r)) or "no_rules")
-def test_english_matches_the_problem(rules):
+def test_english_matches_the_problem(rules, unseen):
     for seed in range(100):
         problem = generate(seed, rules)
-        sentences = describe_rules(problem, np.random.default_rng(seed))
-        limits, blocked, pairs = read_back(sentences)
+        sentences = describe_rules(problem, np.random.default_rng(seed), unseen)
+        limits, blocked, pairs = read_back(sentences, unseen)
         assert limits == {r: c for r, c in enumerate(problem.rack_capacities) if c < 3}
         assert blocked == {(j, g) for j, g in np.argwhere(~problem.eligibility)}
         assert pairs == {frozenset(pair) for pair in problem.separation_pairs}
