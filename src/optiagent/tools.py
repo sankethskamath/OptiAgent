@@ -59,6 +59,9 @@ def build_problem(real: AssignmentProblem, rules: dict) -> AssignmentProblem:
         eligibility[look_up(blocked[0], JOB_IDS, 'job'), look_up(blocked[1], GPU_IDS, 'GPU')] = False
 
     for separated in rules["separate"]:
+        for name in separated:
+            if name in GPU_IDS:
+                raise ValueError(f"separate takes two jobs, but {name} is a GPU. To keep a job off a GPU, use blocked")
         separation_pairs.append((look_up(separated[0], JOB_IDS, 'job'), look_up(separated[1], JOB_IDS, 'job')))
 
     problem = AssignmentProblem(

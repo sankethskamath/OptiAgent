@@ -58,9 +58,21 @@ def test_third_solve_is_refused(example):
     assert trace["submitted"] is True
 
 
+def test_unreadable_rules_do_not_use_up_a_solve(example):
+    bad = call("solve", separate=[["D", "G0"]])
+    trace = run(example, bad, bad, bad, call("solve", **GOOD), call("submit", plan_id=1))
+    assert trace["submitted"] is True
+
+
+def test_impossible_rules_do_use_up_a_solve(example):
+    impossible = call("solve", rack_limits={"East": 0})
+    trace = run(example, impossible, impossible, call("solve", **GOOD))
+    assert "error" in results(trace)[2]
+
+
 def test_recovers_from_mistakes(example):
     trace = run(example, "The answer is G4.", call("solve", blocked=[["E", "G1"]]),
-                call("solve", **GOOD), call("submit", plan_id=2))
+                call("solve", **GOOD), call("submit", plan_id=1))
     assert "found 0" in results(trace)[0]["error"]
     assert results(trace)[1] == {"error": "unknown job: E"}
     assert trace["plan"] == (4, 5, 0, 3)

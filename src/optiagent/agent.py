@@ -83,8 +83,9 @@ def run_episode(model, real, request) -> dict:
             if name == "solve":
                 if solves >= 2:
                     raise ValueError("Too many solve attempts")
-                solves += 1
                 result = solve_tool(real, arguments)
+                if "error" not in result:
+                    solves += 1     # rules the solver couldn't read don't use up an attempt
                 if "plan" in result:
                     result["plan_id"] = solves
                     numbers = tuple(GPU_IDS[gpu] for gpu in result["plan"].values())

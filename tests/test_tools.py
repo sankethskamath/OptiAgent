@@ -66,6 +66,7 @@ def test_missing_key_means_no_rules_of_that_kind(real):
     ({"blocked": [["D", "G-1"]]}, "unknown GPU: G-1"),
     ({"rack_limits": {"North": 1}}, "unknown rack: North"),
     ({"separate": [["A", "A"]]}, "two different jobs"),
+    ({"separate": [["D", "G0"]]}, "separate takes two jobs, but G0 is a GPU"),
     ({"rack_limits": {"East": "two"}}, "whole number"),
     ({"rack_limits": {"East": 1.5}}, "whole number"),
     ({"rack_limits": {"East": True}}, "whole number"),
