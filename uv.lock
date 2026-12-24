@@ -725,6 +725,10 @@ dependencies = [
 dev = [
     { name = "pytest" },
 ]
+eval = [
+    { name = "jinja2" },
+    { name = "transformers" },
+]
 model = [
     { name = "accelerate" },
     { name = "torch" },
@@ -739,6 +743,10 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+eval = [
+    { name = "jinja2", specifier = ">=3.1.6" },
+    { name = "transformers", specifier = ">=5.27.1" },
+]
 model = [
     { name = "accelerate", specifier = ">=1.16.0" },
     { name = "torch", specifier = ">=2.16.0" },

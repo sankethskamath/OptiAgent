@@ -54,7 +54,8 @@ TOOLS = [
 
 def parse_tool_call(reply: str) -> tuple[str, dict]:
     """Read the one tool call in a reply, or raise a ValueError the model can learn from."""
-    calls = re.findall(r"<tool_call>(.*?)</tool_call>", reply, re.DOTALL)
+    answer = reply.split("</think>")[-1]     # ignore anything the model wrote while thinking
+    calls = re.findall(r"<tool_call>(.*?)</tool_call>", answer, re.DOTALL)
     if len(calls) != 1:
         raise ValueError(f"expected exactly one tool call, found {len(calls)}")
     try:

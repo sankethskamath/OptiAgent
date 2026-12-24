@@ -1,0 +1,14 @@
+{
+  "model": "Qwen/Qwen3-4B",
+  "thinking": true,
+  "split": "dev",
+  "questions": 200,
+  "submitted": 200,
+  "solution_correct": 198,
+  "formulation_correct": 192,
+  "missed_rule": 2,
+  "invented_rule": 8,
+  "had_an_error": 58,
+  "average_replies": 2.31,
+  "seconds": 177
+}

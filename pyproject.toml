@@ -17,6 +17,10 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+eval = [
+    "jinja2>=3.1.6",
+    "transformers>=5.27.1",
+]
 model = [
     "accelerate>=1.16.0",
     "torch>=2.16.0",

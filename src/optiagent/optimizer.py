@@ -38,6 +38,7 @@ def solve_cpsat(problem):
 
 
     solver = cp_model.CpSolver()
+    solver.parameters.num_workers = 1     # same answer every time, even when plans tie
     status = solver.solve(model)
     if status != cp_model.OPTIMAL:
         return solver.status_name(status), None, None
